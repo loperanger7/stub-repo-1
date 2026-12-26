@@ -446,10 +446,9 @@ precision highp float;
 precision highp int;
 layout(location=0) out vec4 o;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform float uWarm;
-uniform vec4 uDev; uniform float uVS;
+uniform vec4 uDev; uniform float uVS; uniform float uMoat; uniform vec2 uGust; uniform vec2 uTilt;
 
-/* Fire's own crimson ramp: #d61d3e over black, with the gold core */
-const vec3 C0=vec3(0.24,0.00,0.05);
+/* Fire's crimson, warmed toward amber inside the flame: the Diablo II ramp is five flat bands */
 const vec3 C1=vec3(0.84,0.11,0.24);
 const vec3 C2=vec3(1.00,0.40,0.42);
 
@@ -465,51 +464,54 @@ float fb(vec3 p,int oc){
   for(int i=0;i<4;i++){if(i>=oc)break;s+=a*vn(p);w+=a;p=p*2.07+vec3(1.7,9.2,3.1);a*=0.55;}
   return s/w;
 }
-/* Narkowicz ACES fit: the toe keeps the dark glass dark and the highlights stop clipping */
 vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);}
 float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
 
-/* the phone: Fire's rounded rect, extruded with a rounded edge (the bevel).
-   hb half body, rb body radius, dh half thickness. 432 x 891 units, bevel 0.0451. */
+/* the five flat bands: deep red edge, crimson, ember orange, gold, white core */
+vec3 d2(float l){
+  vec3 P[5]=vec3[5](vec3(0.26,0.03,0.07),vec3(0.56,0.06,0.13),vec3(0.84,0.11,0.24),
+                    vec3(1.00,0.56,0.20),vec3(1.00,0.93,0.72));
+  return P[int(clamp(floor(l*4.4),0.0,4.0))];
+}
+
+/* the phone: Fire's rounded rect, extruded with a rounded edge (the bevel) */
 float sdPh(vec3 p,vec2 hb,float rb,float dh){
   float d2=sdRB(p.xy,hb,rb);
   vec2 w=vec2(d2+0.010,abs(p.z)-dh+0.010);
   return min(max(w.x,w.y),0.0)+length(max(w,0.0))-0.010;
 }
 
-/* the fire: one fBm field advected upward, bent by a cheap curl, in a column over the base */
-float dens(vec3 p,vec2 hb,float cy){
-  vec3 q=vec3(p.x,p.y-cy,p.z)*vec3(9.0,5.6,9.0);
-  q.y-=uTime*2.4+uSeed*3.1;
+/* the fire: fBm stepped at 12 ticks a second, bent by a cheap curl, in a column over the base.
+   the column can never pass the moat: H is the moat-clamped height above the phone's bottom */
+float dens(vec3 p,vec2 hb,float cy,float H){
+  float tq=floor(uTime*12.0)/12.0;
+  float base=p.y-cy+hb.y;
+  float bend=uGust.x*smoothstep(0.0,0.45,base);
+  vec3 q=vec3(p.x-bend,p.y-cy,p.z)*vec3(9.0,5.6,9.0);
+  q.y-=tq*2.4+uSeed*3.1;
   vec3 g=vec3(vn(q*0.62),vn(q*0.62+vec3(7.3,1.1,4.9)),vn(q*0.62+vec3(2.7,9.2,5.1)));
   vec3 cw=cross(g,vec3(0.0,1.0,0.3))+0.5*cross(g,vec3(0.7,0.2,1.0));
   float n=fb(q+cw*2.1,3);
-  float base=p.y-cy+hb.y;                             /* 0 at the phone's bottom edge */
-  float h=clamp(base/(hb.y*3.1),0.0,1.0);
-  float rise=smoothstep(-0.035,0.05,base);
-  float top=1.0-smoothstep(0.60,1.0,h);
-  float w=hb.x*mix(1.55,0.55,h*h);
-  float side=smoothstep(w,w*0.25,abs(p.x));
-  float zf=smoothstep(0.17,0.06,abs(p.z));
-  return max((n*(2.45-0.65*h)-0.80)*1.35,0.0)*rise*top*side*zf;
-}
-vec3 heat(float d){
-  float k=clamp(d*1.15,0.0,1.0);
-  vec3 c=mix(C0*0.75,C1,k);
-  return mix(c,C2,smoothstep(0.46,0.95,k));
+  float h=clamp(base/H,0.0,1.0);
+  float rise=smoothstep(-0.035,0.035,base);
+  float top=smoothstep(0.86,0.72,h);
+  float w=hb.x*mix(1.52,0.50,h*h);
+  float side=1.0-smoothstep(w*0.62,w,abs(p.x));
+  float zf=1.0-smoothstep(0.085,0.145,abs(p.z));
+  float m=step(0.46+0.24*h,n);                 /* the hard tongue edge */
+  return m*(0.40+(n-0.5)*2.4)*rise*top*side*zf;
 }
 
 void main(){
   vec2 frag=gl_FragCoord.xy;
   vec2 p=(frag-0.5*uRes)/uRes.y;
-  vec3 ro=vec3(0.0,0.0,3.0);
-  vec3 rd=normalize(vec3(p,-3.0));
+  vec3 ro=vec3(uTilt.x*0.05,uTilt.y*0.035,3.0);
+  vec3 rd=normalize(vec3(p-ro.xy,-3.0));
 
   vec2 hb=uDev.xy; float cy=uDev.z; vec3 pc=vec3(0.0,cy,0.0);
   float bw=hb.x*2.0, rb=0.158*bw, dh=0.022, rds=0.1273*bw;
   vec2 hd=hb-vec2(0.0451*bw);
 
-  /* the phone: sphere-trace the rounded box */
   float tp=2.82, dh2=0.0;
   for(int i=0;i<30;i++){
     dh2=sdPh(ro+rd*tp-pc,hb,rb,dh);
@@ -518,35 +520,35 @@ void main(){
   }
   float hit=step(dh2,0.0012)*step(tp,3.36);
 
-  /* the volume: a box holding the phone's base, marched front to back */
+  /* the moat: the volume's ceiling is the lowest line of hero copy, never above it */
+  float H=max(min(hb.y*3.1,uMoat-cy+hb.y),0.05);
   vec3 bmin=vec3(-hb.x*1.55,cy-hb.y-0.06,-0.13);
-  vec3 bmax=vec3( hb.x*1.60,cy-hb.y+hb.y*3.15, 0.13);
+  vec3 bmax=vec3( hb.x*1.60,cy-hb.y+H, 0.13);
   vec3 inv=1.0/rd;
   vec3 ta=(bmin-ro)*inv,tb=(bmax-ro)*inv;
   vec3 tmn=min(ta,tb),tmx=max(ta,tb);
   float tn=max(max(tmn.x,tmn.y),tmn.z),tf=min(min(tmx.x,tmx.y),tmx.z);
-  /* the twelve-second script: five acts, cross-faded by the same fixed-step clock */
   float tA=uTime;
   float fireI=mix(0.05,0.55,smoothstep(2.4,4.4,tA));
-  fireI=mix(fireI,1.0,smoothstep(4.8,7.0,tA));
-  fireI=mix(fireI,0.14,smoothstep(9.8,11.6,tA));
-  fireI=mix(fireI,0.10,smoothstep(14.0,16.0,tA));
+  fireI=mix(fireI,1.0,smoothstep(4.6,6.6,tA));
+  fireI=mix(fireI,0.12,smoothstep(9.8,11.0,tA));
+  fireI=mix(fireI,0.08,smoothstep(13.0,15.0,tA));
   float refr=mix(0.35,1.0,smoothstep(7.0,8.6,tA));
-  float jig=h31(vec3(frag,uSeed+1.7));                 /* per-pixel blue-noise jitter */
+  float jig=h31(vec3(frag,uSeed+1.7));
   float dt=max((tf-tn)/uVS,0.0005);
-  vec3 em=vec3(0.0); float tr=1.0;
+  float S=0.0; float tr=1.0;
   for(int i=0;i<24;i++){
     if(float(i)>=uVS)break;
     float t=tn+(float(i)+jig)*dt;
     if(t>tf)break;
     if(hit>0.5&&t>tp)break;
-    float d=dens(ro+rd*t,hb,cy);
-    if(d>0.0005){
-      em+=tr*heat(d)*d*dt*42.0;
-      tr*=exp(-d*dt*9.0);
-    }
+    float d=dens(ro+rd*t,hb,cy,H);
+    if(d>0.0005){S+=tr*d*dt*42.0;tr*=exp(-d*dt*9.0);}
   }
-  em*=fireI*(1.0+uWarm*0.5);
+  /* the bands: the accumulated light is quantised to five flat steps, hard edges, no ramp */
+  float L=S*fireI*(1.0+uWarm*0.5);
+  L*=0.62;
+  vec3 em=d2(clamp((L-0.20)/1.55,0.0,1.0))*step(0.20,L);
 
   vec3 col=em+tr*vec3(0.004,0.003,0.006);
   if(hit>0.5){
@@ -562,23 +564,21 @@ void main(){
 
     vec3 surf=vec3(0.007,0.006,0.009)+C1*fr*0.16+C2*fr*0.22;
     if(scr>0.5){
-      /* glass: the ray bends at the surface and samples the volume it just came through */
       vec3 r2=refract(rd,n,0.74);
       vec3 gq=hp; vec3 gi=vec3(0.0); float gt=1.0;
       for(int i=0;i<6;i++){
         gq+=r2*0.011;
-        float d=dens(gq,hb,cy);
-        gi+=gt*heat(d)*d*0.105*refr; gt*=1.0-d*0.05;
+        float d=dens(gq,hb,cy,H);
+        gi+=d2(clamp(d*1.9,0.0,1.0))*d*0.16*refr*gt*fireI; gt*=1.0-d*0.05;
       }
-      surf=vec3(0.008,0.008,0.012)+gi+C1*fr*0.05+C1*exp(-abs(lp.y-hb.y*0.1)*6.0)*0.05*step(lp.z,0.0);
+      surf=vec3(0.008,0.008,0.012)+gi+C1*fr*0.05;
       if(isl>0.5)surf=vec3(0.004);
     }
     col=em+tr*surf;
   }
 
-  /* grade: vignette, filmic tonemap (dither and the unsharp pass happen in the upsample) */
   col*=1.0-0.38*smoothstep(0.30,0.80,length(p*vec2(1.0,1.05)));
-  col=aces(col*0.62);
+  col=aces(col*0.72);
   o=vec4(col,1.0);
 }</script>
 <script type="text/x-glsl" id="glsl-us">#version 300 es
@@ -604,27 +604,24 @@ void main(){
 <script type="text/x-glsl" id="glsl-evs">#version 300 es
 precision highp float;
 layout(location=0) in vec2 aS;
+layout(location=1) in vec2 aT;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform vec4 uDev;
-uniform sampler2D uMark; uniform float uCv; uniform vec3 uMk;
+uniform float uCv; uniform vec3 uMk; uniform vec2 uGust; uniform vec2 uTilt;
 out float vA; out float vH;
 float h1(float p){return fract(sin(p*127.1+uSeed*31.7)*43758.5453);}
 float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
 void main(){
   float s=aS.x,ph=aS.y;
-  float y=fract(ph+uTime*0.055*(0.45+h1(s)*0.9));
-  float x=(h1(s+1.7)-0.5)*uDev.x*2.6+sin(uTime*0.7+h1(s+3.1)*6.283)*uDev.x*0.45;
+  float tq=floor(uTime*12.0)/12.0;
+  float y=fract(ph+tq*0.55*(0.45+h1(s)*0.9));
+  float x=(h1(s+1.7)-0.5)*uDev.x*2.6+sin(tq*0.7+h1(s+3.1)*6.283)*uDev.x*0.45+uGust.x*0.14*y;
   float py=uDev.z-uDev.y*1.05+y*(uDev.y*2.5);
   float z=(h1(s+2.3)-0.5)*0.22;
-  /* the same body SDF as the raymarcher: an ember inside the footprint and behind
-     the front face is behind the phone */
   float hidden=step(sdRB(vec2(x,py-uDev.z),uDev.xy,0.158*2.0*uDev.x),0.0)*step(z,0.024);
-  /* the last act: a point on the flame mark, rasterised once at ignition; the embers
-     that land on ink converge on it and hang there until the mark lets go */
-  vec2 mt=vec2(h1(s+11.3),h1(s+13.7));
-  vec4 mk=texture(uMark,vec2(mt.x,1.0-mt.y));
-  vec2 tgt=vec2((mt.x-0.5)*uMk.z*2.0,uMk.y+(mt.y-0.5)*uMk.z*2.0);
-  float c=uCv*step(0.35,mk.a);
-  vec2 pos=mix(vec2(x,py),tgt,c);
+  /* the last act: one ink pixel of the flame mark per ember, cut onto it in a single step */
+  vec2 tgt=vec2((aT.x-0.5)*uMk.z*2.0,uMk.y+(aT.y-0.5)*uMk.z*2.0);
+  float c=uCv;
+  vec2 pos=mix(vec2(x,py),tgt,c)+uTilt*0.04;
   hidden*=1.0-c;
   gl_Position=vec4(pos.x*uRes.y/uRes.x*2.0,pos.y*2.0,0.0,1.0);
   gl_PointSize=max(1.0,uRes.y*0.0042*(0.5+h1(s+7.0)))*(1.0-hidden)*(1.0+0.9*c);
@@ -728,12 +725,12 @@ function makeRenderer(scope,cfg){
     return p;
   }
 
-  let prog,eprog,uprog,U={},EU={},UU={},vbo=0,ebuf=0,vaoF=0,vaoE=0,fbo=0,tex=0,mtex=0,bufW=1,bufH=1;
+  let prog,eprog,uprog,U={},EU={},UU={},ebuf=0,tbuf=0,vaoF=0,vaoE=0,fbo=0,tex=0,bufW=1,bufH=1;
 
   function build(){
     prog=link(cfg.vs,cfg.fs);
     U={};
-    ["uRes","uTime","uSeed","uWarm","uDev","uVS"].forEach(n=>{U[n]=gl.getUniformLocation(prog,n);});
+    ["uRes","uTime","uSeed","uWarm","uDev","uVS","uMoat","uGust","uTilt"].forEach(n=>{U[n]=gl.getUniformLocation(prog,n);});
     uprog=link(cfg.vs,cfg.us);
     UU={};
     ["uTex","uSrc","uDst"].forEach(n=>{UU[n]=gl.getUniformLocation(uprog,n);});
@@ -749,25 +746,27 @@ function makeRenderer(scope,cfg){
 
     eprog=link(cfg.evs,cfg.efs);
     EU={};
-    ["uRes","uTime","uSeed","uDev","uMark","uCv","uMk"].forEach(n=>{EU[n]=gl.getUniformLocation(eprog,n);});
-    /* the flame mark, rasterised once at ignition: the last act's convergence target */
-    mtex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,mtex);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,128,128,0,gl.RGBA,gl.UNSIGNED_BYTE,cfg.mark||new Uint8Array(65536));
+    ["uRes","uTime","uSeed","uDev","uCv","uMk","uGust","uTilt"].forEach(n=>{EU[n]=gl.getUniformLocation(eprog,n);});
     /* per-particle constants, uploaded once: a seed and a phase, nothing else */
     const N=EMBER_MAX,D=new Float32Array(N*2);
     let x=SEED*9301+49297;
     for(let i=0;i<N*2;i++){x=(x*9301+49297)%233280;D[i]=x/233280;}
     ebuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ebuf);
     gl.bufferData(gl.ARRAY_BUFFER,D,gl.STATIC_DRAW);
+    /* one ink pixel of the mark's raster per ember, evenly spaced through the ink list */
+    const ink=cfg.ink||new Float32Array(2),ni=Math.max(1,ink.length>>1),T=new Float32Array(N*2);
+    for(let i=0;i<N;i++){const j=Math.floor(i*ni/N)*2;T[i*2]=ink[j];T[i*2+1]=ink[j+1];}
+    tbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,tbuf);
+    gl.bufferData(gl.ARRAY_BUFFER,T,gl.STATIC_DRAW);
     vaoE=gl.createVertexArray();gl.bindVertexArray(vaoE);
     gl.bindBuffer(gl.ARRAY_BUFFER,ebuf);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
     gl.vertexAttribDivisor(0,1);
+    gl.bindBuffer(gl.ARRAY_BUFFER,tbuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
+    gl.vertexAttribDivisor(1,1);
     gl.bindVertexArray(null);
 
     gl.disable(gl.DEPTH_TEST);
@@ -779,7 +778,7 @@ function makeRenderer(scope,cfg){
   const TIERS=[[1.00,1,22,768],[1.00,1,16,512],[0.75,1,12,384],[0.62,2,9,288],[0.50,2,6,192]];
   const lock=cfg.lock||0;   /* ?tier=N pins the governor (N+1 here), for A/B measurement */
   let ringI=0,ringN=0,fqI=0,tier=lock?lock-1:0,cssW=1,cssH=1,dpr=2,uDevX=0.088,uDevY=-0.303;
-  let acc=0,time=0,last=0,running=false,rafid=0,warm=0,rate=1;
+  let acc=0,time=0,last=0,running=false,rafid=0,warm=0,rate=1,moat=9,gs=0,gx=0,tx=0,ty=0;
   let frames=0,drops=0,repT=0,good=0,cool=0;
 
   build();
@@ -800,6 +799,7 @@ function makeRenderer(scope,cfg){
     const kk=cssW>=900?1.34:1,dh=0.181*kk;
     gl.useProgram(prog);gl.uniform2f(U.uRes,bufW,bufH);gl.uniform1f(U.uSeed,SEED);
     gl.uniform1f(U.uVS,T[2]);gl.uniform4f(U.uDev,0.088*kk,dh,-0.5+dh+0.016*kk,0.0);
+    gl.uniform1f(U.uMoat,moat);
     gl.useProgram(uprog);gl.uniform1i(UU.uTex,0);gl.uniform2f(UU.uSrc,bufW,bufH);gl.uniform2f(UU.uDst,w,h);
     uDevX=0.088*kk;uDevY=-0.5+dh+0.016*kk;
     gl.useProgram(eprog);gl.uniform2f(EU.uRes,w,h);gl.uniform1f(EU.uSeed,SEED);
@@ -820,6 +820,7 @@ function makeRenderer(scope,cfg){
     gl.useProgram(prog);
     gl.uniform1f(U.uTime,time*rate);
     gl.uniform1f(U.uWarm,warm);
+    gl.uniform2f(U.uGust,gx*gs,0.0);gl.uniform2f(U.uTilt,tx,ty);
     gl.bindVertexArray(vaoF);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES,0,3);
@@ -832,10 +833,9 @@ function makeRenderer(scope,cfg){
     /* 3: embers: one instanced draw, additive, occluded against the same SDF */
     gl.useProgram(eprog);
     gl.uniform1f(EU.uTime,time*rate);
-    gl.uniform1f(EU.uCv,cvAt(time*rate));
+    gl.uniform1f(EU.uCv,time>=10.999&&time<12.999?1:0);
     gl.uniform3f(EU.uMk,0.0,uDevY+0.02,uDevX*1.2);
-    gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,mtex);
-    gl.uniform1i(EU.uMark,1);
+    gl.uniform2f(EU.uGust,gx*gs,0.0);gl.uniform2f(EU.uTilt,tx,ty);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
     gl.bindVertexArray(vaoE);
@@ -852,6 +852,7 @@ function makeRenderer(scope,cfg){
     if(dt<0||dt>0.5)dt=0.016;
     acc+=dt;
     step();
+    if(gs>0.001)gs*=0.9;
     draw();
     if(frames===0)cfg.report({k:"first"});
 
@@ -892,11 +893,6 @@ function makeRenderer(scope,cfg){
     return RING[ringN>>1];
   }
 
-  /* the last act's convergence, in the same envelope as the shader's */
-  function cvAt(t){
-    const f=(a,b,x)=>{const u=Math.min(1,Math.max(0,(x-a)/(b-a)));return u*u*(3-2*u);};
-    return f(9.8,11.4,t)*(1-0.7*f(14,15.2,t));
-  }
   const api={
     gl,
     rate(v){rate=v;},
@@ -918,6 +914,9 @@ function makeRenderer(scope,cfg){
       if(m.k==="size")api.size(m.w,m.h,m.d);
       else if(m.k==="warm")api.warm(m.v);
       else if(m.k==="rate")api.rate(m.v);
+      else if(m.k==="moat"){moat=m.v;applySize();}
+      else if(m.k==="gust"){gx=m.v;gs=1;}
+      else if(m.k==="tilt"){tx=m.v[0];ty=m.v[1];}
       else if(m.k==="run")api.pause(!m.on);
     },
     stats(){return{ms:median(),tier,drops,frames,w:canvas.width,h:canvas.height};}
@@ -968,6 +967,13 @@ function heroRatio(){
 
 function ignite(){
   if(reduce)return;
+  if(!tiltAsked){
+    tiltAsked=1;
+    if(typeof DeviceOrientationEvent!=="undefined"){
+      if(DeviceOrientationEvent.requestPermission)DeviceOrientationEvent.requestPermission().then(r=>{if(r==="granted")addEventListener("deviceorientation",onTilt);}).catch(()=>{});
+      else addEventListener("deviceorientation",onTilt);
+    }
+  }
   st=IGNITING;gen++;taps=0;pending=1;tTap=performance.now();
   heroVis=heroRatio();
   watch();
@@ -1002,7 +1008,7 @@ function boot(g){
     try{
       blobUrl=URL.createObjectURL(new Blob(["const SEED="+SEED+";const MK="+makeRenderer.toString()+";let R=null,G=0;"+
         "onmessage=function(e){var m=e.data;"+
-        "if(m.k==='boot'){G=m.gen;try{R=MK(self,{canvas:m.canvas,vs:m.vs,fs:m.fs,us:m.us,evs:m.evs,efs:m.efs,mark:m.mark,lock:m.lock||0,"+
+        "if(m.k==='boot'){G=m.gen;try{R=MK(self,{canvas:m.canvas,vs:m.vs,fs:m.fs,us:m.us,evs:m.evs,efs:m.efs,ink:m.ink,moat:m.moat,lock:m.lock||0,"+
         "report:function(d){d.gen=G;self.postMessage(d)}});}catch(err){self.postMessage({k:'fail',gen:G});return;}"+
         "if(R){R.size(m.w,m.h,m.d);R.warm(m.warm);R.start();}}"+
         "else if(m.k==='dispose'){var g=m.gen;if(R&&R.gl){"+
@@ -1018,7 +1024,7 @@ function boot(g){
       w.onerror=ev=>{console.error("worker:",ev.message||ev);};
       const off=cv.transferControlToOffscreen();
       w.postMessage({k:"boot",gen:g,canvas:off,vs,fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),
-        mark:markPx(),lock,warm:warmNow,w:box.width,h:box.height,d:dpr},[off]);
+        ink:markInk(),moat:moatY(),lock,warm:warmNow,w:box.width,h:box.height,d:dpr},[off]);
     }catch(err){
       w=null;
       if(blobUrl){URL.revokeObjectURL(blobUrl);blobUrl=null;}
@@ -1034,20 +1040,28 @@ function bootMain(){
     R=makeRenderer(window,{canvas:cv,vs:"#version 300 es\nprecision highp float;\n"
         +"const vec2 P[3]=vec2[3](vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));\n"
         +"void main(){gl_Position=vec4(P[gl_VertexID],0.0,1.0);}",
-      fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),mark:markPx(),lock,
+      fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),ink:markInk(),moat:moatY(),lock,
       report:d=>{d.gen=gen;got(d);}});
   }catch(err){R=null;}
   if(R){R.size(box.width,box.height,dpr);R.warm(0.75);R.start();}
   else{announce("This browser could not start the demo.");back();}
 }
 function glText(id){return document.getElementById(id).textContent;}
-/* the flame mark's own path data, drawn once to a 128x128 canvas: no image byte, no fetch */
-function markPx(){
-  const c=document.createElement("canvas");c.width=c.height=128;
+/* the flame mark's own path data, drawn once to a 256x256 canvas; the ink texels are the
+   embers' targets. No image byte, no fetch, raster order so it is the same list every run */
+function markInk(){
+  const N=256,c=document.createElement("canvas");c.width=c.height=N;
   const x=c.getContext("2d");
-  x.setTransform(128/84.3,0,0,128/83,0,0);x.fillStyle="#fff";
+  x.setTransform(N/84.3,0,0,N/83,0,0);x.fillStyle="#fff";
   for(const p of document.querySelectorAll("#fm path"))x.fill(new Path2D(p.getAttribute("d")));
-  return x.getImageData(0,0,128,128).data;
+  const d=x.getImageData(0,0,N,N).data,o=[];
+  for(let i=0;i<N*N;i++)if(d[i*4+3]>127)o.push((i%N+0.5)/N,(N-1-(i/N|0)+0.5)/N);
+  return new Float32Array(o);
+}
+/* the moat: the bottom of the lowest line of hero copy, in the canvas's own y */
+function moatY(){
+  const r=hero.getBoundingClientRect(),s=document.querySelector("#s0 .sub").getBoundingClientRect();
+  return Math.max(-0.3,Math.min(0.45,0.5-(s.bottom-r.top)/Math.max(1,r.height)-0.02));
 }
 
 function got(d){
@@ -1137,6 +1151,22 @@ function holdEnd(){
   if(holdT){clearTimeout(holdT);holdT=0;}
   if(ovd){ovd=0;setRate(1);hudEl.classList.remove("ovd");announce("Demo running. Press Escape or Exit to stop.");}
 }
+/* hands: a tap on the hero sends a gust through the fire; tilt (or drag) leans the light */
+let drag=0,fx=0,fy=0,tiltAsked=0;
+function send(m){if(w)w.postMessage(m);else if(R)R.msg(m);}
+function onTilt(ev){
+  if(ev.gamma==null)return;
+  tx2(Math.max(-1,Math.min(1,ev.gamma/25)),Math.max(-1,Math.min(1,(ev.beta-45)/25)));
+}
+function tx2(x,y){send({k:"tilt",v:[x,y]});}
+hero.addEventListener("pointerdown",ev=>{
+  if(st!==RUNNING)return;
+  drag=1;fx=ev.clientX;fy=ev.clientY;
+  send({k:"gust",v:(ev.clientX/innerWidth-0.5)*2});
+});
+hero.addEventListener("pointermove",ev=>{if(drag&&st===RUNNING)tx2((ev.clientX-fx)/70,(ev.clientY-fy)/70);});
+hero.addEventListener("pointerup",()=>{if(drag){drag=0;tx2(0,0);}});
+hero.addEventListener("pointercancel",()=>{if(drag){drag=0;tx2(0,0);}});
 markEl.addEventListener("pointerdown",holdStart);
 markEl.addEventListener("pointerup",holdEnd);
 markEl.addEventListener("pointercancel",holdEnd);
@@ -1152,6 +1182,7 @@ addEventListener("resize",()=>{
   const box=hero.getBoundingClientRect();
   if(w)w.postMessage({k:"size",w:box.width,h:box.height,d:devicePixelRatio||1});
   else if(R)R.size(box.width,box.height,devicePixelRatio||1);
+  send({k:"moat",v:moatY()});
 },{passive:true});
 
 /* ---------- diagnostics, the only hooks the rig uses ---------- */
