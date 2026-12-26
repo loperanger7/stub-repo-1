@@ -499,7 +499,7 @@ void main(){
 
   /* the moat: the sheet's ceiling is the lowest line of hero copy */
   float H=max(min(hb.y*3.1,uMoat-cy+hb.y),0.05);
-  vec4 fx=vec4(-hb.x*1.72,cy-hb.y-0.07,hb.x*1.72,cy-hb.y-0.07+H/0.22);
+  vec4 fx=vec4(-hb.x*2.2,cy-hb.y-0.06,hb.x*2.2,cy-hb.y-0.06+H);
   vec4 f=fireAt(p,fx,uFrame,uGust.x*0.05);
   vec3 em=f.rgb*(f.a*0.8*fireI*(1.0+uWarm*0.5))*step(p.y,uMoat);
 
@@ -737,42 +737,26 @@ function makeRenderer(scope,cfg){
 
   function bakeFire(){
     const W=64,H=128,NF=16,px=new Uint8Array(W*NF*H*4);
-    const h=new Float32Array(W*H),nx=new Float32Array(W*H);
-    let r=(SEED*2654435761)>>>0;
-    const rf=()=>((r=(r*1664525+1013904223)>>>0)/4294967296);
-    const P=[[.28,.03,.07],[.84,.11,.24],[1,.45,.12],[1,.74,.22],[1,.96,.82]];
-    const cx=W/2;
-    for(let f=0;f<NF;f++){
-      for(let s=0;s<4;s++){
-        nx.fill(0);
-        for(let y=1;y<H;y++)for(let x=0;x<W;x++){
-          /* a rolling drift field: each row pushes outward from the centre as it climbs */
-          const ph=f*0.55+s*0.14;
-          const curl=Math.sin(y*0.21+ph+x*0.16)*0.45+Math.sin(y*0.07-ph)*0.35+(x-cx)/W*0.45;
-          const sx=Math.max(0,Math.min(W-1,Math.round(x+curl)));
-          const v=h[y*W+sx];
-          nx[(y-1)*W+x]=v<0.06?0:Math.max(0,v-(0.002+rf()*0.006));
-        }
-        /* the source: a narrow disc at the bottom centre, flickering */
-        /* four emitters along the bottom, different strengths and heights */
-        const em=[[0.20,0.95,0.085],[0.39,1.18,0.10],[0.60,1.08,0.10],[0.79,0.9,0.08]];
-        for(const [fx0,fs0,fr0] of em){
-          const fl=fs0*(0.80+0.20*Math.sin(f*1.7+s*0.9+fx0*9));
-          const rr=W*fr0,ex=fx0*W;
-          for(let y=H-7;y<H;y++)for(let x=0;x<W;x++){
-            const d=Math.hypot(x-ex,(H-1-y)*1.7);
-            if(d<rr){const i=y*W+x,s0=fl*(1-d/rr);if(s0>nx[i])nx[i]=s0;}
-          }
-        }
-        h.set(nx);
-      }
-      for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-        let v=h[y*W+x];
-        if(x<3||x>W-4||y<4)v=0;                 /* the cell's own ragged edge, never a straight cut */
-        v*=Math.min(1,(1-(x-cx)/(W*0.5))*(1+(x-cx)/(W*0.5))*2.4);
-        const i=((H-1-y)*W*NF+f*W+x)*4;
-        if(v<0.14)continue;
+    const h2=(x,y)=>{const n=Math.sin(x*127.1+y*311.7)*43758.5453;return n-Math.floor(n);};
+    const vn=(x,y)=>{
+      const xi=Math.floor(x),yi=Math.floor(y);let fx=x-xi,fy=y-yi;
+      fx=fx*fx*(3-2*fx);fy=fy*fy*(3-2*fy);
+      const a=h2(xi,yi),b=h2(xi+1,yi),c=h2(xi,yi+1),d=h2(xi+1,yi+1);
+      return (a*(1-fx)+b*fx)*(1-fy)+(c*(1-fx)+d*fx)*fy;
+    };
+    const fb=(x,y)=>vn(x,y)*0.6+vn(x*2.1+1.7,y*2.1+9.2)*0.28+vn(x*4.3+3.1,y*4.3+5.5)*0.12;
+    const P=[[.26,.03,.07],[.84,.11,.24],[1,.45,.12],[1,.74,.22],[1,.96,.82]];
+    for(let f=0;f<NF;f++)for(let y=0;y<H;y++){
+      const up=(H-1-y)/(H-1),half=0.5*Math.pow(1-up,0.5);
+      for(let x=0;x<W;x++){
+        const u=x/(W-1)*2-1,e=1-Math.abs(u)/Math.max(half,1e-3);
+        if(e<=0)continue;
+        const sway=0.16*Math.sin(up*4.5+f*0.42)+0.10*Math.sin(up*9-f*0.31);
+        const n=fb(x*0.135+sway*7,y*0.050-f*0.85);
+        const v=(n-0.26)*3.3*e*(1-up*0.25)+0.26*Math.max(0,1-Math.abs(u)*2.6)*(1-up*1.6);
+        if(v<=0.12)continue;
         const c=P[v<0.3?0:v<0.46?1:v<0.62?2:v<0.82?3:4];
+        const i=((H-1-y)*W*NF+f*W+x)*4;
         px[i]=c[0]*255;px[i+1]=c[1]*255;px[i+2]=c[2]*255;px[i+3]=255;
       }
     }
