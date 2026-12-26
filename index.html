@@ -499,7 +499,7 @@ void main(){
 
   /* the moat: the sheet's ceiling is the lowest line of hero copy */
   float H=max(min(hb.y*3.1,uMoat-cy+hb.y),0.05);
-  vec4 fx=vec4(-hb.x*1.5,cy-hb.y-0.07,hb.x*1.5,cy-hb.y-0.07+H/0.36);
+  vec4 fx=vec4(-hb.x*1.72,cy-hb.y-0.07,hb.x*1.72,cy-hb.y-0.07+H/0.22);
   vec4 f=fireAt(p,fx,uFrame,uGust.x*0.05);
   vec3 em=f.rgb*(f.a*0.8*fireI*(1.0+uWarm*0.5))*step(p.y,uMoat);
 
@@ -515,7 +515,11 @@ void main(){
     float scr=step(sdRB(lp.xy,hd,rds),0.0)*step(0.006,lp.z);
     float isl=step(sdRB(lp.xy-vec2(0.0,hb.y-0.1138*bw),vec2(0.1447*bw,0.0425*bw),0.0425*bw),0.0)*scr;
 
-    vec3 surf=vec3(0.007,0.006,0.009)+C1*fr*0.16+C2*fr*0.22;
+    /* the fire is behind the device: nothing of it reaches a phone pixel except the spill */
+    vec4 near=fireAt(hp.xy,fx,uFrame,uGust.x*0.05);
+    vec3 spill=near.rgb*near.a;
+    vec3 surf=vec3(0.007,0.006,0.009)+C1*fr*0.16+C2*fr*0.22+spill*fr*1.1
+             +spill*0.22*smoothstep(0.35,-1.0,lp.y/hb.y);
     if(scr>0.5){
       /* the glass bends the ray and samples the sheet again where the ray lands */
       vec4 g1=fireAt(hp.xy+vec2(rd.x*1.6,-0.12),fx,uFrame,0.0);
@@ -523,7 +527,7 @@ void main(){
       surf=vec3(0.008,0.008,0.012)+gi+C1*fr*0.05;
       if(isl>0.5)surf=vec3(0.004);
     }
-    col=em+surf;
+    col=surf;
   }
 
   col*=1.0-0.38*smoothstep(0.30,0.80,length(p*vec2(1.0,1.05)));
@@ -750,10 +754,15 @@ function makeRenderer(scope,cfg){
           nx[(y-1)*W+x]=v<0.06?0:Math.max(0,v-(0.002+rf()*0.006));
         }
         /* the source: a narrow disc at the bottom centre, flickering */
-        const fl=0.72+0.28*Math.sin(f*1.7+s*0.9);
-        for(let y=H-6;y<H;y++)for(let x=0;x<W;x++){
-          const d=Math.hypot(x-cx,(H-1-y)*1.7);
-          if(d<W*0.13){const i=y*W+x,s0=fl*(1-d/(W*0.13));if(s0>nx[i])nx[i]=s0;}
+        /* four emitters along the bottom, different strengths and heights */
+        const em=[[0.20,0.95,0.085],[0.39,1.18,0.10],[0.60,1.08,0.10],[0.79,0.9,0.08]];
+        for(const [fx0,fs0,fr0] of em){
+          const fl=fs0*(0.80+0.20*Math.sin(f*1.7+s*0.9+fx0*9));
+          const rr=W*fr0,ex=fx0*W;
+          for(let y=H-7;y<H;y++)for(let x=0;x<W;x++){
+            const d=Math.hypot(x-ex,(H-1-y)*1.7);
+            if(d<rr){const i=y*W+x,s0=fl*(1-d/rr);if(s0>nx[i])nx[i]=s0;}
+          }
         }
         h.set(nx);
       }
