@@ -221,6 +221,8 @@
   .tr{width:64px;height:16px;margin-right:9px;flex:0 0 auto;overflow:visible}
   .tr polyline{fill:none;stroke:currentColor;stroke-width:1;stroke-linejoin:round}
   .hud.ovd{color:var(--gold)}
+  #s0 #dev{transition:opacity .16s linear}
+  #s0.mkhold #dev{opacity:.14}
   .hud{font-variant-numeric:tabular-nums;letter-spacing:.05em;text-align:right;white-space:nowrap;
     color:rgba(255,255,255,.55);font-family:var(--mono);font-size:9.5px;text-transform:uppercase;
     display:flex;align-items:center;justify-content:flex-end;min-width:0;flex:1 1 auto;overflow:hidden}
@@ -483,7 +485,7 @@ float sdPh(vec3 p,vec2 hb,float rb,float dh){
 
 /* the fire: fBm stepped at 12 ticks a second, bent by a cheap curl, in a column over the base.
    the column can never pass the moat: H is the moat-clamped height above the phone's bottom */
-float dens(vec3 p,vec2 hb,float cy,float H){
+vec2 dens(vec3 p,vec2 hb,float cy,float H){
   float tq=floor(uTime*12.0)/12.0;
   float base=p.y-cy+hb.y;
   float bend=uGust.x*smoothstep(0.0,0.45,base);
@@ -499,7 +501,7 @@ float dens(vec3 p,vec2 hb,float cy,float H){
   float side=1.0-smoothstep(w*0.62,w,abs(p.x));
   float zf=1.0-smoothstep(0.085,0.145,abs(p.z));
   float m=step(0.46+0.24*h,n);                 /* the hard tongue edge */
-  return m*(0.40+(n-0.5)*2.4)*rise*top*side*zf;
+  return vec2(m*(0.40+(n-0.5)*2.4)*rise*top*side*zf,n);
 }
 
 void main(){
@@ -536,19 +538,22 @@ void main(){
   float refr=mix(0.35,1.0,smoothstep(7.0,8.6,tA));
   float jig=h31(vec3(frag,uSeed+1.7));
   float dt=max((tf-tn)/uVS,0.0005);
-  float S=0.0; float tr=1.0;
+  float S=0.0,best=0.0,bn=0.0; float tr=1.0;
   for(int i=0;i<24;i++){
     if(float(i)>=uVS)break;
     float t=tn+(float(i)+jig)*dt;
     if(t>tf)break;
     if(hit>0.5&&t>tp)break;
-    float d=dens(ro+rd*t,hb,cy,H);
-    if(d>0.0005){S+=tr*d*dt*42.0;tr*=exp(-d*dt*9.0);}
+    vec2 r=dens(ro+rd*t,hb,cy,H);
+    float d=r.x;
+    if(d>0.0005){
+      if(d>best){best=d;bn=r.y;}
+      S+=tr*d*dt*42.0;tr*=exp(-d*dt*9.0);
+    }
   }
-  /* the bands: the accumulated light is quantised to five flat steps, hard edges, no ramp */
+  /* the bands are levels of the same smooth noise the tongue is cut from: flat, no stipple */
   float L=S*fireI*(1.0+uWarm*0.5);
-  L*=0.62;
-  vec3 em=d2(clamp((L-0.20)/1.55,0.0,1.0))*step(0.20,L);
+  vec3 em=d2(clamp((bn-0.44)/0.42,0.0,1.0))*min(1.0,L*1.5)*step(0.22,L);
 
   vec3 col=em+tr*vec3(0.004,0.003,0.006);
   if(hit>0.5){
@@ -568,7 +573,7 @@ void main(){
       vec3 gq=hp; vec3 gi=vec3(0.0); float gt=1.0;
       for(int i=0;i<6;i++){
         gq+=r2*0.011;
-        float d=dens(gq,hb,cy,H);
+        float d=dens(gq,hb,cy,H).x;
         gi+=d2(clamp(d*1.9,0.0,1.0))*d*0.16*refr*gt*fireI; gt*=1.0-d*0.05;
       }
       surf=vec3(0.008,0.008,0.012)+gi+C1*fr*0.05;
@@ -1086,6 +1091,8 @@ function got(d){
     hudT.textContent=d.tier===4?"STILL · 1/4"+(wd<380?"":" · "+d.bw+"×"+d.bh)
       :d.ms.toFixed(1)+" MS · Q"+d.tier+(wd<380?"":" · "+d.bw+"×"+d.bh)+(wd<620?"":" · 3 DC");
     window.__m={ms:d.ms,p95:d.p95,tier:d.tier,drops:d.drops,frames:d.frames,step:d.step,w:d.w,h:d.h};
+    /* while the mark holds, the wallet UI fades down so the mark is never drawn over the balance */
+    hero.classList.toggle("mkhold",d.step>=660&&d.step<780);
   }else if(d.k==="disposed"){
     finish(d.gen);
   }else if(d.k==="fail"){
@@ -1128,7 +1135,7 @@ function finish(g){
 function back(focus){
   hudEl.hidden=true;hudT.textContent="";trP.setAttribute("points","");hudEl.classList.remove("ovd");
   xEl.hidden=true;
-  devEl.classList.remove("lit","glint");
+  devEl.classList.remove("lit","glint");hero.classList.remove("mkhold");
   glowEl.style.opacity="";
   emberEl.style.opacity="";
   markEl.style.filter="";
