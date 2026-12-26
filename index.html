@@ -440,98 +440,153 @@ precision highp float;
 precision highp int;
 layout(location=0) out vec4 o;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform float uWarm;
-uniform vec4 uDev;
+uniform vec4 uDev; uniform float uVS;
 
-float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
- float a=h21(i),b=h21(i+vec2(1,0)),c=h21(i+vec2(0,1)),d=h21(i+vec2(1,1));
- return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);}
-float fb(vec2 p,int oct){float s=0.0,a=0.5,w=0.0;
- for(int i=0;i<5;i++){if(i>=oct)break;s+=a*vn(p);w+=a;p=p*2.07+vec2(1.7,9.2);a*=0.55;}
- return s/w;}
-float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
+/* Fire's own crimson ramp: #d61d3e over black, with the gold core */
+const vec3 C0=vec3(0.24,0.00,0.05);
+const vec3 C1=vec3(0.84,0.11,0.24);
+const vec3 C2=vec3(1.00,0.40,0.42);
 
+float h31(vec3 p){p=fract(p*vec3(0.1031,0.1030,0.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
+float vn(vec3 p){
+  vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+  float a=h31(i),b=h31(i+vec3(1,0,0)),c=h31(i+vec3(0,1,0)),d=h31(i+vec3(1,1,0));
+  float e=h31(i+vec3(0,0,1)),g=h31(i+vec3(1,0,1)),h=h31(i+vec3(0,1,1)),k=h31(i+vec3(1,1,1));
+  return mix(mix(mix(a,b,f.x),mix(c,d,f.x),f.y),mix(mix(e,g,f.x),mix(h,k,f.x),f.y),f.z);
+}
+float fb(vec3 p,int oc){
+  float s=0.0,a=0.5,w=0.0;
+  for(int i=0;i<4;i++){if(i>=oc)break;s+=a*vn(p);w+=a;p=p*2.07+vec3(1.7,9.2,3.1);a*=0.55;}
+  return s/w;
+}
 /* Narkowicz ACES fit: the toe keeps the dark glass dark and the highlights stop clipping */
 vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);}
+float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
 
-/* 4x4 Bayer, indexed off gl_FragCoord so the pattern is pinned to the pixel grid
-   and does not shimmer from frame to frame the way a hash dither does */
-float bayer(vec2 p){
-  int i=int(mod(p.y,4.0))*4+int(mod(p.x,4.0));
-  const float B[16]=float[16](0.,8.,2.,10., 12.,4.,14.,6., 3.,11.,1.,9., 15.,7.,13.,5.);
-  return B[i]/16.0-0.46875;
+/* the phone: Fire's rounded rect, extruded with a rounded edge (the bevel).
+   hb half body, rb body radius, dh half thickness. 432 x 891 units, bevel 0.0451. */
+float sdPh(vec3 p,vec2 hb,float rb,float dh){
+  float d2=sdRB(p.xy,hb,rb);
+  vec2 w=vec2(d2+0.010,abs(p.z)-dh+0.010);
+  return min(max(w.x,w.y),0.0)+length(max(w,0.0))-0.010;
+}
+
+/* the fire: one fBm field advected upward, bent by a cheap curl, in a column over the base */
+float dens(vec3 p,vec2 hb,float cy){
+  vec3 q=vec3(p.x,p.y-cy,p.z)*vec3(9.0,5.6,9.0);
+  q.y-=uTime*2.4+uSeed*3.1;
+  vec3 g=vec3(vn(q*0.62),vn(q*0.62+vec3(7.3,1.1,4.9)),vn(q*0.62+vec3(2.7,9.2,5.1)));
+  vec3 cw=cross(g,vec3(0.0,1.0,0.3))+0.5*cross(g,vec3(0.7,0.2,1.0));
+  float n=fb(q+cw*2.1,3);
+  float base=p.y-cy+hb.y;                             /* 0 at the phone's bottom edge */
+  float h=clamp(base/(hb.y*3.1),0.0,1.0);
+  float rise=smoothstep(-0.035,0.05,base);
+  float top=1.0-smoothstep(0.60,1.0,h);
+  float w=hb.x*mix(1.55,0.55,h*h);
+  float side=smoothstep(w,w*0.25,abs(p.x));
+  float zf=smoothstep(0.17,0.06,abs(p.z));
+  return max((n*(2.45-0.65*h)-0.80)*1.35,0.0)*rise*top*side*zf;
+}
+vec3 heat(float d){
+  float k=clamp(d*1.15,0.0,1.0);
+  vec3 c=mix(C0*0.75,C1,k);
+  return mix(c,C2,smoothstep(0.46,0.95,k));
 }
 
 void main(){
   vec2 frag=gl_FragCoord.xy;
   vec2 p=(frag-0.5*uRes)/uRes.y;
-  float t=uTime+uSeed*17.0;
-  int oct=4;
+  vec3 ro=vec3(0.0,0.0,3.0);
+  vec3 rd=normalize(vec3(p,-3.0));
 
-  /* Fire's own crimson ramp: #d61d3e over black, with the gold core */
-  vec3 c0=vec3(0.24,0.00,0.05);
-  vec3 c1=vec3(0.84,0.11,0.24);
-  vec3 c2=vec3(1.00,0.40,0.42);
-
-  /* the fire: one noise field, scrolled up, sharpened into tongues */
-  vec2 sp=p*vec2(4.6,2.0);
-  vec2 qv=vec2(sp.x,sp.y+t*1.6);
-  float w=fb(qv*0.55+vec2(0.0,t*0.25),2);
-  float n=fb(qv+vec2(w*2.0,w*3.0),oct);
-  float up=clamp((p.y+0.5)/0.86,0.0,1.0);
-  float tongues=pow(smoothstep(0.31,0.93,n),1.18);
-  float I=tongues*(2.05-1.70*up)+exp(-(p.y+0.5)*9.0)*0.45;
-  I*=smoothstep(0.60,0.18,abs(p.x));
-  I*=1.0+uWarm*0.45;
-
-  float k=clamp(I*0.92,0.0,1.55);
-  vec3 col=mix(c0*0.22,c1,smoothstep(0.03,0.52,k));
-  col=mix(col,c2,smoothstep(0.92,1.50,k));
-  col*=smoothstep(0.0,0.14,k);
-
-  /* the device: Fire's iPhone 16 drawing. Body 432x891 units, display inset 4.51%,
-     display radius 12.73%, island 28.94% x 8.49% at 7.13% from the top. */
-  vec2 pc=vec2(0.0,uDev.z);
-  vec2 hb=uDev.xy;
-  float bw=hb.x*2.0;
-  float dph=sdRB(p-pc,hb,0.158*bw);
-  float inPh=1.0-smoothstep(-0.0011,0.0011,dph);
+  vec2 hb=uDev.xy; float cy=uDev.z; vec3 pc=vec3(0.0,cy,0.0);
+  float bw=hb.x*2.0, rb=0.158*bw, dh=0.022, rds=0.1273*bw;
   vec2 hd=hb-vec2(0.0451*bw);
-  float scr=inPh*(1.0-smoothstep(-0.0009,0.0009,sdRB(p-pc,hd,0.1273*bw)));
-  vec2 lp=(p-pc)/hd;
 
-  /* glass: near-black, with the fire's heat rising inside it, behind the UI */
-  float g=fb(vec2(lp.x*2.2,lp.y*1.3+t*0.9),3);
-  float gI=clamp(g*2.1-1.15,0.0,1.0)*smoothstep(0.62,-0.9,lp.y);
-  vec3 glass=mix(vec3(0.012,0.012,0.015),c1*0.55,gI);
-  glass=mix(glass,c2*0.28,smoothstep(0.62,1.0,gI));
-  col=mix(col,glass,scr);
+  /* the phone: sphere-trace the rounded box */
+  float tp=2.82, dh2=0.0;
+  for(int i=0;i<30;i++){
+    dh2=sdPh(ro+rd*tp-pc,hb,rb,dh);
+    if(dh2<0.0006||tp>3.36)break;
+    tp+=dh2;
+  }
+  float hit=step(dh2,0.0012)*step(tp,3.36);
 
-  /* the island, punched through the display */
-  vec2 ic=vec2(pc.x,pc.y+hb.y-0.1138*bw);
-  float dI=sdRB(p-ic,vec2(0.1447*bw,0.0425*bw),0.0425*bw);
-  col=mix(col,vec3(0.004),inPh*(1.0-smoothstep(-0.0005,0.0005,dI)));
+  /* the volume: a box holding the phone's base, marched front to back */
+  vec3 bmin=vec3(-hb.x*1.55,cy-hb.y-0.06,-0.13);
+  vec3 bmax=vec3( hb.x*1.60,cy-hb.y+hb.y*3.15, 0.13);
+  vec3 inv=1.0/rd;
+  vec3 ta=(bmin-ro)*inv,tb=(bmax-ro)*inv;
+  vec3 tmn=min(ta,tb),tmx=max(ta,tb);
+  float tn=max(max(tmn.x,tmn.y),tmn.z),tf=min(min(tmx.x,tmx.y),tmx.z);
+  float jig=h31(vec3(frag,uSeed+1.7));                 /* per-pixel blue-noise jitter */
+  float dt=max((tf-tn)/uVS,0.0005);
+  vec3 em=vec3(0.0); float tr=1.0;
+  for(int i=0;i<24;i++){
+    if(float(i)>=uVS)break;
+    float t=tn+(float(i)+jig)*dt;
+    if(t>tf)break;
+    if(hit>0.5&&t>tp)break;
+    float d=dens(ro+rd*t,hb,cy);
+    if(d>0.0005){
+      em+=tr*heat(d)*d*dt*42.0;
+      tr*=exp(-d*dt*9.0);
+    }
+  }
+  em*=1.0+uWarm*0.5;
 
-  /* body: near-black, a lit band on the edge, and the fire's rim light */
-  col=mix(col,vec3(0.007,0.006,0.009),max(inPh-scr,0.0));
-  col+=c2*exp(-abs(dph-0.0045)*300.0)*0.30;
-  float rim=exp(-abs(dph)*52.0)*0.85+exp(-abs(dph)*11.0)*0.16;
-  col+=c2*rim*(0.18+0.42*smoothstep(0.05,0.45,I));
+  vec3 col=em+tr*vec3(0.004,0.003,0.006);
+  if(hit>0.5){
+    vec3 hp=ro+rd*tp,lp=hp-pc;
+    vec2 e=vec2(0.0012,0.0);
+    vec3 n=normalize(vec3(
+      sdPh(lp+e.xyy,hb,rb,dh)-sdPh(lp-e.xyy,hb,rb,dh),
+      sdPh(lp+e.yxy,hb,rb,dh)-sdPh(lp-e.yxy,hb,rb,dh),
+      sdPh(lp+e.yyx,hb,rb,dh)-sdPh(lp-e.yyx,hb,rb,dh)));
+    float fr=pow(1.0-clamp(dot(n,-rd),0.0,1.0),3.0);
+    float scr=step(sdRB(lp.xy,hd,rds),0.0)*step(0.006,lp.z);
+    float isl=step(sdRB(lp.xy-vec2(0.0,hb.y-0.1138*bw),vec2(0.1447*bw,0.0425*bw),0.0425*bw),0.0)*scr;
 
-  /* an edge lens on the glass, and a slow luminance shimmer over it — the air bends,
-     the type inside does not (the screen's own SVG stays crisp above this) */
-  col+=c1*exp(-abs(scr-0.5)*46.0)*0.10*uWarm;
-  col+=c2*0.02*sin(lp.y*7.0-t*0.6)*scr;
+    vec3 surf=vec3(0.007,0.006,0.009)+C1*fr*0.16+C2*fr*0.22;
+    if(scr>0.5){
+      /* glass: the ray bends at the surface and samples the volume it just came through */
+      vec3 r2=refract(rd,n,0.74);
+      vec3 gq=hp; vec3 gi=vec3(0.0); float gt=1.0;
+      for(int i=0;i<6;i++){
+        gq+=r2*0.011;
+        float d=dens(gq,hb,cy);
+        gi+=gt*heat(d)*d*0.105; gt*=1.0-d*0.05;
+      }
+      surf=vec3(0.008,0.008,0.012)+gi+C1*fr*0.05+C1*exp(-abs(lp.y-hb.y*0.1)*6.0)*0.05*step(lp.z,0.0);
+      if(isl>0.5)surf=vec3(0.004);
+    }
+    col=em+tr*surf;
+  }
 
-  /* heat haze above the glass */
-  col+=c1*exp(-length(vec2(p.x*2.4,p.y-pc.y-hb.y-0.05))*5.5)*0.30*max(I,0.15);
-
-  /* grade: fade above the fire, vignette, filmic tonemap, ordered dither against banding */
-  col*=1.0-0.74*smoothstep(-0.02,0.34,p.y);
-  col*=1.0-0.42*smoothstep(0.30,0.78,length(p*vec2(1.0,1.05)));
+  /* grade: vignette, filmic tonemap (dither and the unsharp pass happen in the upsample) */
+  col*=1.0-0.38*smoothstep(0.30,0.80,length(p*vec2(1.0,1.05)));
   col=aces(col*0.62);
-  col+=bayer(frag)/255.0;
   o=vec4(col,1.0);
+}</script>
+<script type="text/x-glsl" id="glsl-us">#version 300 es
+precision highp float;
+layout(location=0) out vec4 o;
+uniform sampler2D uTex; uniform vec2 uSrc; uniform vec2 uDst;
+/* 4x4 Bayer, pinned to the pixel grid: the last dither before the display */
+float bayer(vec2 p){
+  int i=int(mod(p.y,4.0))*4+int(mod(p.x,4.0));
+  const float B[16]=float[16](0.,8.,2.,10., 12.,4.,14.,6., 3.,11.,1.,9., 15.,7.,13.,5.);
+  return B[i]/16.0-0.46875;
+}
+void main(){
+  vec2 uv=gl_FragCoord.xy/uDst;
+  vec2 t=0.5/uSrc;
+  vec3 c=texture(uTex,uv).rgb;
+  vec3 b=(texture(uTex,uv+vec2(t.x,t.y)).rgb+texture(uTex,uv+vec2(-t.x,t.y)).rgb
+         +texture(uTex,uv+vec2(t.x,-t.y)).rgb+texture(uTex,uv+vec2(-t.x,-t.y)).rgb)*0.25;
+  vec3 col=c+(c-b)*0.55;                      /* the 1-pixel sharpen */
+  col+=bayer(gl_FragCoord.xy)/255.0;
+  o=vec4(clamp(col,0.0,1.0),1.0);
 }</script>
 <script type="text/x-glsl" id="glsl-evs">#version 300 es
 precision highp float;
@@ -539,14 +594,19 @@ layout(location=0) in vec2 aS;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform vec4 uDev;
 out float vA; out float vH;
 float h1(float p){return fract(sin(p*127.1+uSeed*31.7)*43758.5453);}
+float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
 void main(){
   float s=aS.x,ph=aS.y;
   float y=fract(ph+uTime*0.055*(0.45+h1(s)*0.9));
-  float x=(h1(s+1.7)-0.5)*uDev.x*3.2+sin(uTime*0.7+h1(s+3.1)*6.283)*uDev.x*0.45;
+  float x=(h1(s+1.7)-0.5)*uDev.x*2.6+sin(uTime*0.7+h1(s+3.1)*6.283)*uDev.x*0.45;
   float py=uDev.z-uDev.y*1.05+y*(uDev.y*2.5);
+  float z=(h1(s+2.3)-0.5)*0.22;
+  /* the same body SDF as the raymarcher: an ember inside the footprint and behind
+     the front face is behind the phone */
+  float hidden=step(sdRB(vec2(x,py-uDev.z),uDev.xy,0.158*2.0*uDev.x),0.0)*step(z,0.024);
   gl_Position=vec4(x*uRes.y/uRes.x*2.0,py*2.0,0.0,1.0);
-  gl_PointSize=max(1.0,uRes.y*0.0060*(0.55+h1(s+7.0)));
-  vA=(1.0-y)*(0.35+0.65*h1(s+5.0));
+  gl_PointSize=max(1.0,uRes.y*0.0042*(0.5+h1(s+7.0)))*(1.0-hidden);
+  vA=(1.0-y)*(0.28+0.55*h1(s+5.0))*(1.0-hidden);
   vH=y;
 }</script>
 <script type="text/x-glsl" id="glsl-efs">#version 300 es
@@ -555,9 +615,9 @@ in float vA; in float vH;
 layout(location=0) out vec4 o;
 void main(){
   vec2 d=gl_PointCoord-0.5;
-  float r=1.0-smoothstep(0.05,0.5,length(d));
-  vec3 c=mix(vec3(1.0,0.45,0.16),vec3(0.86,0.13,0.22),vH);
-  o=vec4(c*1.5, r*vA);
+  float r=1.0-smoothstep(0.0,0.5,length(d));
+  vec3 c=mix(vec3(1.0,0.62,0.30),vec3(0.86,0.13,0.22),vH*0.8);
+  o=vec4(c*2.6, min(r*1.8,1.0)*vA);
 }</script>
 <script>
 "use strict";
@@ -645,13 +705,24 @@ function makeRenderer(scope,cfg){
     return p;
   }
 
-  let prog,eprog,U={},EU={},vbo=0,ebuf=0,vaoF=0,vaoE=0;
+  let prog,eprog,uprog,U={},EU={},UU={},vbo=0,ebuf=0,vaoF=0,vaoE=0,fbo=0,tex=0,bufW=1,bufH=1;
 
   function build(){
     prog=link(cfg.vs,cfg.fs);
     U={};
-    ["uRes","uTime","uSeed","uWarm","uDev"].forEach(n=>{U[n]=gl.getUniformLocation(prog,n);});
+    ["uRes","uTime","uSeed","uWarm","uDev","uVS"].forEach(n=>{U[n]=gl.getUniformLocation(prog,n);});
+    uprog=link(cfg.vs,cfg.us);
+    UU={};
+    ["uTex","uSrc","uDst"].forEach(n=>{UU[n]=gl.getUniformLocation(uprog,n);});
     vaoF=gl.createVertexArray();
+
+    /* the scene buffer: a colour texture at the tier's integer scale, and one framebuffer */
+    tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    fbo=gl.createFramebuffer();
 
     eprog=link(cfg.evs,cfg.efs);
     EU={};
@@ -672,9 +743,10 @@ function makeRenderer(scope,cfg){
     gl.disable(gl.DEPTH_TEST);
   }
 
-  const EMBER_MAX=256,EN=[256,256,128,128];
+  const EMBER_MAX=256;
   const RING=new Float32Array(32);
-  const caps=[2.0,1.5,1.0,0.75];
+  /* [canvas scale of css px, buffer divisor, volume steps, embers]; the last row is the still tier */
+  const TIERS=[[1.00,1,22,256],[1.00,1,16,192],[0.75,1,12,128],[0.62,2,9,96],[0.50,2,6,64]];
   const lock=cfg.lock||0;   /* ?tier=N pins the governor (N+1 here), for A/B measurement */
   let ringI=0,ringN=0,tier=lock?lock-1:0,cssW=1,cssH=1,dpr=2;
   let acc=0,time=0,last=0,running=false,rafid=0,warm=0;
@@ -685,15 +757,22 @@ function makeRenderer(scope,cfg){
 
   function applySize(){
     cfg.w=cssW;
-    const s=caps[tier],w=Math.max(1,Math.round(cssW*Math.min(dpr,s))),h=Math.max(1,Math.round(cssH*Math.min(dpr,s)));
+    const T=TIERS[tier],s=T[0],k=T[1];
+    const w=Math.max(1,Math.round(cssW*s)),h=Math.max(1,Math.round(cssH*s));
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
-    gl.viewport(0,0,w,h);
-    gl.useProgram(prog);gl.uniform2f(U.uRes,w,h);gl.uniform1f(U.uSeed,SEED);
+    bufW=Math.max(1,Math.floor(w/k));bufH=Math.max(1,Math.floor(h/k));
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,bufW,bufH,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     /* the device: Fire's iPhone 16 drawing. Grows with the viewport on wide screens. */
-    const k=cfg.w>=900?1.34:1,dh=0.181*k;
-    gl.uniform4f(U.uDev,0.088*k,dh,-0.5+dh+0.016*k,0.0);
+    const kk=cssW>=900?1.34:1,dh=0.181*kk;
+    gl.useProgram(prog);gl.uniform2f(U.uRes,bufW,bufH);gl.uniform1f(U.uSeed,SEED);
+    gl.uniform1f(U.uVS,T[2]);gl.uniform4f(U.uDev,0.088*kk,dh,-0.5+dh+0.016*kk,0.0);
+    gl.useProgram(uprog);gl.uniform1i(UU.uTex,0);gl.uniform2f(UU.uSrc,bufW,bufH);gl.uniform2f(UU.uDst,w,h);
     gl.useProgram(eprog);gl.uniform2f(EU.uRes,w,h);gl.uniform1f(EU.uSeed,SEED);
-    gl.uniform4f(EU.uDev,0.088*k,dh,-0.5+dh+0.016*k,0.0);
+    gl.uniform4f(EU.uDev,0.088*kk,dh,-0.5+dh+0.016*kk,0.0);
   }
 
   function step(){
@@ -704,19 +783,28 @@ function makeRenderer(scope,cfg){
   }
 
   function draw(){
+    /* 1: the raymarched scene into its own buffer */
+    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+    gl.viewport(0,0,bufW,bufH);
     gl.useProgram(prog);
     gl.uniform1f(U.uTime,time);
     gl.uniform1f(U.uWarm,warm);
     gl.bindVertexArray(vaoF);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES,0,3);
-    /* embers: one instanced draw, additive, motion entirely in the vertex shader */
+    /* 2: upsample the buffer to the canvas with a 4-tap sharpen and the dither */
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.useProgram(uprog);
+    gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    /* 3: embers: one instanced draw, additive, occluded against the same SDF */
     gl.useProgram(eprog);
     gl.uniform1f(EU.uTime,time);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
     gl.bindVertexArray(vaoE);
-    gl.drawArraysInstanced(gl.POINTS,0,EN[tier],1);
+    gl.drawArraysInstanced(gl.POINTS,0,1,TIERS[tier][3]);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
   }
@@ -743,14 +831,23 @@ function makeRenderer(scope,cfg){
       for(let i=0;i<32;i++)if(RING[i]>20)slow++;
       if(!lock){
         if(cool>0)cool--;
-        if((m>20||slow>1)&&tier<3){tier++;good=0;cool=4;applySize();}
-        else if(slow===0&&m<18&&tier>0&&cool===0){if(++good>2){tier--;good=0;cool=4;applySize();}}
+        if((m>20||slow>1)&&tier<4){tier++;good=0;cool=4;applySize();}
+        else if(slow===0&&m<18&&tier>0&&tier<4&&cool===0){if(++good>2){tier--;good=0;cool=4;applySize();}}
         else good=0;
       }
     }
     if(now-repT>250){repT=now;
       const p95=RING[Math.min(ringN-1,(ringN*0.95)|0)];
       cfg.report({k:"m",ms:median(),p95,tier,drops,frames,step:Math.round(time*60),w:canvas.width,h:canvas.height});}
+    if(tier===4){api.stop();probeT=setTimeout(probe,2000);}
+  }
+  /* the still tier is not a one-way door: one frame every 2 s, and the demo climbs back if it lands */
+  let probeT=0;
+  function probe(){
+    probeT=0;if(tier!==4)return;
+    const t0=performance.now();draw();
+    if(!lock&&performance.now()-t0<20){tier=3;good=0;cool=4;applySize();running=true;last=0;rafid=raf(frame);return;}
+    probeT=setTimeout(probe,2000);
   }
   function median(){
     for(let a=0;a<ringN-1;a++){for(let b=a+1;b<ringN;b++){if(RING[a]>RING[b]){const x=RING[a];RING[a]=RING[b];RING[b]=x;}}}
@@ -760,7 +857,7 @@ function makeRenderer(scope,cfg){
   const api={
     gl,
     start(){if(running)return;running=true;last=0;rafid=raf(frame);},
-    stop(){running=false;if(rafid){scope.cancelAnimationFrame?scope.cancelAnimationFrame(rafid):clearTimeout(rafid);rafid=0;}},
+    stop(){running=false;if(probeT){clearTimeout(probeT);probeT=0;}if(rafid){scope.cancelAnimationFrame?scope.cancelAnimationFrame(rafid):clearTimeout(rafid);rafid=0;}},
     size(w,h,d){cssW=w;cssH=h;dpr=d||1;applySize();},
     warm(v){warm=v;},
     pause(p){if(p)this.stop();else this.start();},
@@ -860,7 +957,7 @@ function boot(g){
     try{
       blobUrl=URL.createObjectURL(new Blob(["const SEED="+SEED+";const MK="+makeRenderer.toString()+";let R=null,G=0;"+
         "onmessage=function(e){var m=e.data;"+
-        "if(m.k==='boot'){G=m.gen;try{R=MK(self,{canvas:m.canvas,vs:m.vs,fs:m.fs,evs:m.evs,efs:m.efs,lock:m.lock||0,"+
+        "if(m.k==='boot'){G=m.gen;try{R=MK(self,{canvas:m.canvas,vs:m.vs,fs:m.fs,us:m.us,evs:m.evs,efs:m.efs,lock:m.lock||0,"+
         "report:function(d){d.gen=G;self.postMessage(d)}});}catch(err){self.postMessage({k:'fail',gen:G});return;}"+
         "if(R){R.size(m.w,m.h,m.d);R.warm(m.warm);R.start();}}"+
         "else if(m.k==='dispose'){var g=m.gen;if(R&&R.gl){"+
@@ -875,7 +972,7 @@ function boot(g){
       w.onmessage=e=>got(e.data);
       w.onerror=ev=>{console.error("worker:",ev.message||ev);};
       const off=cv.transferControlToOffscreen();
-      w.postMessage({k:"boot",gen:g,canvas:off,vs,fs:glText("glsl-fs"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),
+      w.postMessage({k:"boot",gen:g,canvas:off,vs,fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),
         lock,warm:warmNow,w:box.width,h:box.height,d:dpr},[off]);
     }catch(err){
       w=null;
@@ -892,7 +989,7 @@ function bootMain(){
     R=makeRenderer(window,{canvas:cv,vs:"#version 300 es\nprecision highp float;\n"
         +"const vec2 P[3]=vec2[3](vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));\n"
         +"void main(){gl_Position=vec4(P[gl_VertexID],0.0,1.0);}",
-      fs:glText("glsl-fs"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),lock,
+      fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),lock,
       report:d=>{d.gen=gen;got(d);}});
   }catch(err){R=null;}
   if(R){R.size(box.width,box.height,dpr);R.warm(0.75);R.start();}
