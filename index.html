@@ -608,7 +608,7 @@ precision highp float;
 layout(location=0) in vec2 aS;
 layout(location=1) in vec2 aT;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform vec4 uDev;
-uniform float uCv; uniform vec3 uMk; uniform vec2 uGust; uniform vec2 uTilt;
+uniform float uCv; uniform float uEm; uniform vec3 uMk; uniform vec2 uGust; uniform vec2 uTilt;
 out float vA; out float vH;
 float h1(float p){return fract(sin(p*127.1+uSeed*31.7)*43758.5453);}
 float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
@@ -623,6 +623,7 @@ void main(){
   vec2 tgt=uMk.xy+(aT-0.5)*uMk.z*2.0;
   float c=uCv;
   vec2 pos=mix(vec2(x,py),tgt,c)+uTilt*0.04;
+  hidden=max(hidden,step(uEm,h1(s+3.3)));
   hidden*=1.0-c;
   gl_Position=vec4(pos.x*uRes.y/uRes.x*2.0,pos.y*2.0,0.0,1.0);
   gl_PointSize=max(1.0,uRes.y*0.0042*(0.5+h1(s+7.0)))*(1.0-hidden)*(1.0+0.9*c);
@@ -648,12 +649,12 @@ void main(){
 const DEV={hw:0.088,hh:0.181,rb:0.158,bez:0.0451,rd:0.1273,isw:0.1447,ish:0.0425,isy:0.1138};
 const SEED=1;
 /* the twelve-second script as data: t = seconds on the step clock; [fire, refraction, convergence] */
-const TL=[[0,0.05,0.35,0],[2.4,0.55,0.35,0],[4.8,1,1,0.35],[7.2,1,1,0.35],[9.8,0.14,1,0.35],[11,0.14,1,1],[13,0.14,1,1],[13.4,0.10,1,0.25],[15,0.08,1,0.2]];
+const TL=[[0,0.05,0.35,0,0],[2.4,0.55,0.35,0,0.08],[4.8,1,1,0,0.3],[7.2,1,1,0,0.42],[12.2,1,1,0,0.5],[14.2,0.14,1,1,1],[16.2,0.14,1,1,1],[16.6,0.10,1,0.25,0.8],[18.2,0.08,1,0.2,0.7]];
 function actAt(t){
   let i=0;while(i+1<TL.length&&t>=TL[i+1][0])i++;
   const a=TL[Math.max(0,i)],b=TL[Math.min(TL.length-1,i+1)];
   const u=b[0]>a[0]?Math.min(1,Math.max(0,(t-a[0])/(b[0]-a[0]))):1,e=u*u*(3-2*u);
-  return [a[1]+(b[1]-a[1])*e,a[2]+(b[2]-a[2])*e,a[3]+(b[3]-a[3])*e];
+  return [a[1]+(b[1]-a[1])*e,a[2]+(b[2]-a[2])*e,a[3]+(b[3]-a[3])*e,a[4]+(b[4]-a[4])*e];
 }
 
 const q=new URLSearchParams(location.search);
@@ -756,7 +757,7 @@ function makeRenderer(scope,cfg){
 
     eprog=link(cfg.evs,cfg.efs);
     EU={};
-    ["uRes","uTime","uSeed","uDev","uCv","uMk","uGust","uTilt"].forEach(n=>{EU[n]=gl.getUniformLocation(eprog,n);});
+    ["uRes","uTime","uSeed","uDev","uCv","uEm","uMk","uGust","uTilt"].forEach(n=>{EU[n]=gl.getUniformLocation(eprog,n);});
     /* per-particle constants, uploaded once: a seed and a phase, nothing else */
     const N=EMBER_MAX,D=new Float32Array(N*2);
     let x=SEED*9301+49297;
@@ -844,7 +845,7 @@ function makeRenderer(scope,cfg){
     /* 3: embers: one instanced draw, additive, occluded against the same SDF */
     gl.useProgram(eprog);
     gl.uniform1f(EU.uTime,time*rate);
-    gl.uniform1f(EU.uCv,actAt(time)[2]);
+    gl.uniform1f(EU.uCv,A[2]);gl.uniform1f(EU.uEm,A[3]);
     gl.uniform3f(EU.uMk,0.0,uDevY+0.02,uDevX*1.15);
     gl.uniform2f(EU.uGust,gx*gs,0.0);gl.uniform2f(EU.uTilt,tx,ty);
     gl.enable(gl.BLEND);
