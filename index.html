@@ -605,6 +605,7 @@ void main(){
 <script type="text/x-glsl" id="glsl-evs">#version 300 es
 precision highp float;
 layout(location=0) in vec2 aS;
+layout(location=1) in vec2 aT;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform vec4 uDev;
 uniform float uCv; uniform vec3 uMk; uniform vec2 uGust; uniform vec2 uTilt;
 out float vA; out float vH;
@@ -617,13 +618,8 @@ void main(){
   float py=uDev.z-uDev.y*1.05+y*(uDev.y*2.5);
   float z=(h1(s+2.3)-0.5)*0.22;
   float hidden=step(sdRB(vec2(x,py-uDev.z),uDev.xy,0.158*2.0*uDev.x),0.0)*step(z,0.024);
-  /* the mark as a distance field, evaluated per ember: the ring, and three tapered strokes inside it */
-  float a1=h1(s+11.3),a2=h1(s+13.7);
-  float ang=a1*6.2831, rr=uMk.z;
-  vec2 ringp=vec2(cos(ang),sin(ang))*rr*0.9;
-  float lane=(floor(a2*3.0)-1.0)*rr*0.34, ty=fract(a2*7.0);
-  vec2 stp=vec2(lane*(1.0-ty*1.7)+sin(ty*3.0)*rr*0.14,(ty-0.5)*rr*1.5);
-  vec2 tgt=uMk.xy+(a1>0.62?stp:ringp);
+  /* one ink texel of the file's own #fm path, rasterised at ignition: the real mark */
+  vec2 tgt=uMk.xy+(aT-0.5)*uMk.z*2.0;
   float c=uCv;
   vec2 pos=mix(vec2(x,py),tgt,c)+uTilt*0.04;
   hidden*=1.0-c;
@@ -738,7 +734,7 @@ function makeRenderer(scope,cfg){
   }
 
   const par=gl.getExtension("KHR_parallel_shader_compile");
-  let prog,eprog,uprog,U={},EU={},UU={},vbo=0,ebuf=0,vaoF=0,vaoE=0,fbo=0,tex=0,bufW=1,bufH=1;
+  let prog,eprog,uprog,U={},EU={},UU={},vbo=0,ebuf=0,tbuf=0,vaoF=0,vaoE=0,fbo=0,tex=0,bufW=1,bufH=1;
 
   function build(){
     prog=link(cfg.vs,cfg.fs);
@@ -766,11 +762,19 @@ function makeRenderer(scope,cfg){
     for(let i=0;i<N*2;i++){x=(x*9301+49297)%233280;D[i]=x/233280;}
     ebuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ebuf);
     gl.bufferData(gl.ARRAY_BUFFER,D,gl.STATIC_DRAW);
+    const ink=cfg.ink||new Float32Array(2),ni=Math.max(1,ink.length>>1),T=new Float32Array(N*2);
+    for(let i=0;i<N;i++){const j=Math.floor(i*ni/N)*2;T[i*2]=ink[j];T[i*2+1]=ink[j+1];}
+    tbuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,tbuf);
+    gl.bufferData(gl.ARRAY_BUFFER,T,gl.STATIC_DRAW);
     vaoE=gl.createVertexArray();gl.bindVertexArray(vaoE);
     gl.bindBuffer(gl.ARRAY_BUFFER,ebuf);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
     gl.vertexAttribDivisor(0,1);
+    gl.bindBuffer(gl.ARRAY_BUFFER,tbuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1,2,gl.FLOAT,false,0,0);
+    gl.vertexAttribDivisor(1,1);
     gl.bindVertexArray(null);
 
     gl.disable(gl.DEPTH_TEST);
@@ -1021,7 +1025,7 @@ function boot(g){
     try{
       blobUrl=URL.createObjectURL(new Blob(["const SEED="+SEED+";const TL="+JSON.stringify(TL)+";"+actAt.toString()+";const MK="+makeRenderer.toString()+";let R=null,G=0;"+
         "onmessage=function(e){var m=e.data;"+
-        "if(m.k==='boot'){G=m.gen;try{R=MK(self,{canvas:m.canvas,vs:m.vs,fs:m.fs,us:m.us,evs:m.evs,efs:m.efs,moat:m.moat,lock:m.lock||0,"+
+        "if(m.k==='boot'){G=m.gen;try{R=MK(self,{canvas:m.canvas,vs:m.vs,fs:m.fs,us:m.us,evs:m.evs,efs:m.efs,ink:m.ink,moat:m.moat,lock:m.lock||0,"+
         "report:function(d){d.gen=G;self.postMessage(d)}});}catch(err){self.postMessage({k:'fail',gen:G});return;}"+
         "if(R){R.size(m.w,m.h,m.d);R.warm(m.warm);R.start();}}"
         +"else if(m.k==='ready'){self.postMessage({k:'ready',gen:G,ok:!!(R&&R.ready())});}"+
@@ -1038,7 +1042,7 @@ function boot(g){
       w.onerror=ev=>{console.error("worker:",ev.message||ev);};
       const off=cv.transferControlToOffscreen();
       w.postMessage({k:"boot",gen:g,canvas:off,vs,fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),
-        moat:moatY(),lock,warm:warmNow,w:box.width,h:box.height,d:dpr},[off]);
+        ink:markInk(),moat:moatY(),lock,warm:warmNow,w:box.width,h:box.height,d:dpr},[off]);
     }catch(err){
       w=null;
       if(blobUrl){URL.revokeObjectURL(blobUrl);blobUrl=null;}
@@ -1054,13 +1058,23 @@ function bootMain(){
     R=makeRenderer(window,{canvas:cv,vs:"#version 300 es\nprecision highp float;\n"
         +"const vec2 P[3]=vec2[3](vec2(-1.0,-1.0),vec2(3.0,-1.0),vec2(-1.0,3.0));\n"
         +"void main(){gl_Position=vec4(P[gl_VertexID],0.0,1.0);}",
-      fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),moat:moatY(),lock,
+      fs:glText("glsl-fs"),us:glText("glsl-us"),evs:glText("glsl-evs"),efs:glText("glsl-efs"),ink:markInk(),moat:moatY(),lock,
       report:d=>{d.gen=gen;got(d);}});
   }catch(err){R=null;}
   if(R){R.size(box.width,box.height,dpr);R.warm(0.75);R.start();}
   else{announce("This browser could not start the demo.");back();}
 }
 function glText(id){return document.getElementById(id).textContent;}
+/* the real flame mark: the file's own #fm path drawn once at ignition, 320x320 ink texels */
+function markInk(){
+  const N=320,c=document.createElement("canvas");c.width=c.height=N;
+  const x=c.getContext("2d");
+  x.setTransform(N/84.3,0,0,N/83,0,0);x.fillStyle="#fff";
+  for(const p of document.querySelectorAll("#fm path"))x.fill(new Path2D(p.getAttribute("d")));
+  const d=x.getImageData(0,0,N,N).data,o=[];
+  for(let i=0;i<N*N;i++)if(d[i*4+3]>127)o.push((i%N+0.5)/N,(N-1-(i/N|0)+0.5)/N);
+  return new Float32Array(o);
+}
 /* the moat: the bottom of the lowest hero copy line, in the canvas's own y */
 function moatY(){
   const r=hero.getBoundingClientRect(),q=document.querySelector("#s0 .sub").getBoundingClientRect();
