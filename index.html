@@ -447,7 +447,7 @@ precision highp float;
 precision highp int;
 layout(location=0) out vec4 o;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform float uWarm;
-uniform vec4 uDev; uniform float uVS; uniform float uMoat; uniform vec2 uGust; uniform vec2 uTilt; uniform vec3 uAct;
+uniform vec4 uDev; uniform float uVS; uniform float uMoat; uniform vec2 uGust; uniform vec3 uAct;
 
 /* Fire's own crimson ramp: #d61d3e over black, with the gold core */
 const vec3 C0=vec3(0.24,0.00,0.05);
@@ -504,8 +504,8 @@ vec3 heat(float d){
 void main(){
   vec2 frag=gl_FragCoord.xy;
   vec2 p=(frag-0.5*uRes)/uRes.y;
-  vec3 ro=vec3(uTilt.x*0.05,uTilt.y*0.035,3.0);
-  vec3 rd=normalize(vec3(p-ro.xy,-3.0));
+  vec3 ro=vec3(0.0,0.0,3.0);
+  vec3 rd=normalize(vec3(p,-3.0));
 
   vec2 hb=uDev.xy; float cy=uDev.z; vec3 pc=vec3(0.0,cy,0.0);
   float bw=hb.x*2.0, rb=0.158*bw, dh=0.022, rds=0.1273*bw;
@@ -608,7 +608,7 @@ precision highp float;
 layout(location=0) in vec2 aS;
 layout(location=1) in vec2 aT;
 uniform vec2 uRes; uniform float uTime; uniform float uSeed; uniform vec4 uDev;
-uniform float uCv; uniform float uEm; uniform vec3 uMk; uniform vec2 uGust; uniform vec2 uTilt;
+uniform float uCv; uniform float uEm; uniform vec3 uMk; uniform vec2 uGust; uniform vec3 uPtr;
 out float vA; out float vH;
 float h1(float p){return fract(sin(p*127.1+uSeed*31.7)*43758.5453);}
 float sdRB(vec2 p,vec2 b,float r){vec2 d=abs(p)-b+r;return length(max(d,0.0))+min(max(d.x,d.y),0.0)-r;}
@@ -622,7 +622,9 @@ void main(){
   /* one ink texel of the file's own #fm path, rasterised at ignition: the real mark */
   vec2 tgt=uMk.xy+(aT-0.5)*uMk.z*2.0;
   float c=uCv;
-  vec2 pos=mix(vec2(x,py),tgt,c)+uTilt*0.04;
+  vec2 pos=mix(vec2(x,py),tgt,c);
+  vec2 pd=pos-uPtr.xy;float pr=length(pd)+1e-4;
+  pos+=pd/pr*uPtr.z*smoothstep(0.17,0.0,pr);
   hidden=max(hidden,step(uEm,h1(s+3.3)));
   hidden*=1.0-c;
   gl_Position=vec4(pos.x*uRes.y/uRes.x*2.0,pos.y*2.0,0.0,1.0);
@@ -741,7 +743,7 @@ function makeRenderer(scope,cfg){
   function build(){
     prog=link(cfg.vs,cfg.fs);
     U={};
-    ["uRes","uTime","uSeed","uWarm","uDev","uVS","uMoat","uGust","uTilt","uAct"].forEach(n=>{U[n]=gl.getUniformLocation(prog,n);});
+    ["uRes","uTime","uSeed","uWarm","uDev","uVS","uMoat","uGust","uAct"].forEach(n=>{U[n]=gl.getUniformLocation(prog,n);});
     uprog=link(cfg.vs,cfg.us);
     UU={};
     ["uTex","uSrc","uDst"].forEach(n=>{UU[n]=gl.getUniformLocation(uprog,n);});
@@ -757,7 +759,7 @@ function makeRenderer(scope,cfg){
 
     eprog=link(cfg.evs,cfg.efs);
     EU={};
-    ["uRes","uTime","uSeed","uDev","uCv","uEm","uMk","uGust","uTilt"].forEach(n=>{EU[n]=gl.getUniformLocation(eprog,n);});
+    ["uRes","uTime","uSeed","uDev","uCv","uEm","uMk","uGust","uPtr"].forEach(n=>{EU[n]=gl.getUniformLocation(eprog,n);});
     /* per-particle constants, uploaded once: a seed and a phase, nothing else */
     const N=EMBER_MAX,D=new Float32Array(N*2);
     let x=SEED*9301+49297;
@@ -788,7 +790,7 @@ function makeRenderer(scope,cfg){
   const TIERS=[[1.00,1,22,512],[1.00,1,16,384],[0.75,1,12,288],[0.62,2,9,224],[0.50,2,6,160]];
   const lock=cfg.lock||0;   /* ?tier=N pins the governor (N+1 here), for A/B measurement */
   let ringI=0,ringN=0,fqI=0,tier=lock?lock-1:0,cssW=1,cssH=1,dpr=2,uDevX=0.088,uDevY=-0.303;
-  let acc=0,time=0,last=0,running=false,rafid=0,warm=0,rate=1,moat=9,gs=0,gx=0,tx=0,ty=0,bench=0,bestT=-1,benchT=0;
+  let acc=0,time=0,last=0,running=false,rafid=0,warm=0,rate=1,moat=9,gs=0,gx=0,px2=9,py2=9,pz=0,bench=0,bestT=-1,benchT=0;
   let frames=0,drops=0,repT=0,good=0,cool=0;
 
   build();
@@ -832,7 +834,7 @@ function makeRenderer(scope,cfg){
     gl.uniform1f(U.uWarm,warm);
     const A=actAt(time);
     gl.uniform3f(U.uAct,A[0],A[1],0.0);
-    gl.uniform2f(U.uGust,gx*gs,0.0);gl.uniform2f(U.uTilt,tx,ty);
+    gl.uniform2f(U.uGust,gx*gs,0.0);
     gl.bindVertexArray(vaoF);
     gl.disable(gl.BLEND);
     gl.drawArrays(gl.TRIANGLES,0,3);
@@ -847,7 +849,7 @@ function makeRenderer(scope,cfg){
     gl.uniform1f(EU.uTime,time*rate);
     gl.uniform1f(EU.uCv,A[2]);gl.uniform1f(EU.uEm,A[3]);
     gl.uniform3f(EU.uMk,0.0,uDevY+0.02,uDevX*1.15);
-    gl.uniform2f(EU.uGust,gx*gs,0.0);gl.uniform2f(EU.uTilt,tx,ty);
+    gl.uniform2f(EU.uGust,gx*gs,0.0);gl.uniform3f(EU.uPtr,px2,py2,pz);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA,gl.ONE);
     gl.bindVertexArray(vaoE);
@@ -930,7 +932,7 @@ function makeRenderer(scope,cfg){
       else if(m.k==="rate")api.rate(m.v);
       else if(m.k==="moat"){moat=m.v;applySize();}
       else if(m.k==="gust"){gx=m.v;gs=1;}
-      else if(m.k==="tilt"){tx=m.v[0];ty=m.v[1];}
+      else if(m.k==="ptr"){px2=m.v[0];py2=m.v[1];pz=m.v[2];}
       else if(m.k==="bench")bench=m.v;
       
       else if(m.k==="run")api.pause(!m.on);
@@ -985,12 +987,6 @@ function heroRatio(){
 
 function ignite(){
   if(reduce)return;
-  if(!tiltAsked){tiltAsked=1;
-    if(typeof DeviceOrientationEvent!=="undefined"){
-      if(DeviceOrientationEvent.requestPermission)DeviceOrientationEvent.requestPermission().then(r=>{if(r==="granted")addEventListener("deviceorientation",onTilt);}).catch(()=>{});
-      else addEventListener("deviceorientation",onTilt);
-    }
-  }
   st=IGNITING;gen++;taps=0;pending=1;tTap=performance.now();
   heroVis=heroRatio();
   watch();
@@ -1173,14 +1169,17 @@ function holdEnd(){
   if(ovd){ovd=0;send({k:"bench",v:0});hudEl.classList.remove("ovd");announce("Demo running. Press Escape or Exit to stop.");}
 }
 /* hands: a tap on the hero sends a gust; tilt or drag leans the light */
-let drag=0,fx=0,fy=0,tiltAsked=0;
 function send(m){if(w)w.postMessage(m);else if(R)R.msg(m);}
-function tx2(x,y){send({k:"tilt",v:[x,y]});}
-function onTilt(ev){if(ev.gamma==null)return;tx2(Math.max(-1,Math.min(1,ev.gamma/25)),Math.max(-1,Math.min(1,(ev.beta-45)/25)));}
-hero.addEventListener("pointerdown",ev=>{if(st!==RUNNING)return;drag=1;fx=ev.clientX;fy=ev.clientY;send({k:"gust",v:(ev.clientX/innerWidth-0.5)*2});});
-hero.addEventListener("pointermove",ev=>{if(drag&&st===RUNNING)tx2((ev.clientX-fx)/70,(ev.clientY-fy)/70);});
-hero.addEventListener("pointerup",()=>{if(drag){drag=0;tx2(0,0);}});
-hero.addEventListener("pointercancel",()=>{if(drag){drag=0;tx2(0,0);}});
+/* the pointer clears a window in the embers: hero coords, in the canvas's own y */
+function ptr(ev,on){
+  if(st!==RUNNING)return;
+  const r=hero.getBoundingClientRect(),cx=r.left+r.width/2,cy2=r.top+r.height/2;
+  send({k:"ptr",v:[(ev.clientX-cx)/r.height,(cy2-ev.clientY)/r.height,on?1:0]});
+}
+hero.addEventListener("pointerdown",ev=>{if(st!==RUNNING)return;send({k:"gust",v:(ev.clientX/innerWidth-0.5)*2});ptr(ev,1);});
+hero.addEventListener("pointermove",ev=>ptr(ev,1));
+hero.addEventListener("pointerleave",ev=>ptr(ev,0));
+hero.addEventListener("pointerup",ev=>ptr(ev,0));
 markEl.addEventListener("pointerdown",holdStart);
 markEl.addEventListener("pointerup",holdEnd);
 markEl.addEventListener("pointercancel",holdEnd);
