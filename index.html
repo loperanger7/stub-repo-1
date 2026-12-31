@@ -62,11 +62,6 @@
     transition:opacity .7s var(--ease-out);
     background:radial-gradient(58% 38% at 50% 84%,rgba(214,29,62,.24),rgba(214,29,62,0) 72%);
   }
-  #ember{
-    position:absolute;left:50%;bottom:36svh;margin-left:-1.5px;width:3px;height:3px;border-radius:50%;
-    z-index:1;pointer-events:none;opacity:0;background:#ffb800;box-shadow:0 0 10px #ffb800;
-    transition:opacity .5s var(--ease-out);
-  }
   #mark{
     width:44px;height:44px;display:grid;place-items:center;border-radius:9999px;
     margin:-.55rem 0 -.55rem -.7rem;
@@ -280,7 +275,6 @@
 <main>
   <section class="sec hero" id="s0">
     <div id="glow" aria-hidden="true"></div>
-    <i id="ember" aria-hidden="true"></i>
     <svg id="dev" viewBox="0 0 432 891" aria-hidden="true">
       <rect class="frame" width="432" height="891" rx="68.3" fill="#0b0b0d" stroke="rgba(255,255,255,.07)"/>
       <rect class="frame" x="19.5" y="19.5" width="393" height="852" rx="55" fill="#050507"/>
@@ -664,7 +658,7 @@ const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
 const hero=document.getElementById("s0"),devEl=document.getElementById("dev"),
       trP=document.getElementById("trp"),hudT=document.getElementById("hudt"),
       markEl=document.getElementById("mark"),glowEl=document.getElementById("glow"),
-      emberEl=document.getElementById("ember"),hudEl=document.getElementById("hud"),
+      hudEl=document.getElementById("hud"),
       xEl=document.getElementById("x"),liveEl=document.getElementById("live"),
       sndEl=document.getElementById("snd");
 
@@ -958,7 +952,7 @@ const canThread=!q.has("gl")&&typeof OffscreenCanvas!=="undefined"&&typeof Worke
 const BEATS=[
   ()=>{markEl.style.filter="brightness(1.55)";},
   ()=>{glowEl.style.opacity=".45";},
-  ()=>{emberEl.style.opacity="1";},
+  ()=>{glowEl.style.opacity=".52";},
   ()=>{tick(0.2);},
   ()=>{devEl.classList.add("glint");},
   ()=>{hero.classList.add("hot");glowEl.style.opacity=".68";tick(0.45);}
@@ -1147,7 +1141,6 @@ function back(focus){
   xEl.hidden=true;
   devEl.classList.remove("lit","glint");
   glowEl.style.opacity="";
-  emberEl.style.opacity="";
   markEl.style.filter="";
   taps=0;
   if(focus)markEl.focus({preventScroll:true});
